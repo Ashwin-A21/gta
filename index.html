@@ -1,0 +1,967 @@
+<!-- 
+===============================================
+  Project Name : portfolio-3d
+  File         : index.html
+  Author       : Ashwin A
+  Description  : an interactive 3D portfolio website
+  Created On   : 2025-11-01
+  github       : Ashwin-a21/portfolio-3d
+  License      : MIT License
+  © 2025 Ashwin A. All Rights Reserved.
+  ---------------------------------------------------------
+  This project was created and developed by Ashwin A.
+  Redistribution or modification of this code is not allowed.
+  Contact me for permissions or inquiries.
+
+===============================================
+-->
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Open World Game</title>
+    <!-- Add basic styling to make the game full-screen -->
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+            background-color: #000;
+        }
+        /* Prevent pull-to-refresh and other touch behaviors */
+        #root {
+            position: fixed;
+            width: 100%;
+            height: 100%;
+            touch-action: none;
+        }
+    </style>
+    <!-- Load React libraries -->
+    <script src="https://unpkg.com/react@17/umd/react.development.js" crossorigin></script>
+    <script src="https://unpkg.com/react-dom@17/umd/react-dom.development.js" crossorigin></script>
+    <!-- Load Babel for JSX transpilation -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <!-- Load Three.js library -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+</head>
+<body>
+    <!-- This is the root element where the React app will be mounted -->
+    <div id="root"></div>
+
+    <!-- This script contains the React component code -->
+    <script type="text/babel">
+        // We use React.useState, React.useEffect, etc., because we are not importing them as modules
+        const { useEffect, useRef, useState } = React;
+
+        const OpenWorldGame = () => {
+          const mountRef = useRef(null);
+          const [gameState, setGameState] = useState({
+            health: 100,
+            money: 1000,
+            wanted: 0,
+            mission: 'Explore the city',
+            actions: []
+          });
+          const [isMobile, setIsMobile] = useState(false);
+          const [showControls, setShowControls] = useState(true);
+          
+          // State for mobile joystick
+          const [joystick, setJoystick] = useState({ x: 0, y: 0 });
+          const joystickBaseRef = useRef(null);
+          const joystickTouchId = useRef(null); // To track the specific touch for the joystick
+          
+          // --- [NEW] Ref to hold current game state for animate loop ---
+          const gameStateRef = useRef(gameState);
+          useEffect(() => {
+            gameStateRef.current = gameState;
+          }, [gameState]);
+
+          useEffect(() => {
+            // Check for mobile user agent
+            setIsMobile(/Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent));
+            
+            // --- THREE.js Scene Setup ---
+            const scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x87CEEB);
+            const worldLimit = 250; // Half-size of the 500x500 plane
+            scene.fog = new THREE.Fog(0x87CEEB, 50, worldLimit / 2); // Fog relative to world size
+
+            const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+            const renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.shadowMap.enabled = true;
+            renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+            
+            const currentMount = mountRef.current;
+            if (currentMount) {
+                currentMount.appendChild(renderer.domElement);
+            }
+
+            // Lighting
+            const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+            scene.add(ambientLight);
+            
+            const sun = new THREE.DirectionalLight(0xffffff, 0.8);
+            sun.position.set(50, 100, 50);
+            sun.castShadow = true;
+            sun.shadow.mapSize.width = 2048;
+            sun.shadow.mapSize.height = 2048;
+            sun.shadow.camera.left = -worldLimit;
+            sun.shadow.camera.right = worldLimit;
+            sun.shadow.camera.top = worldLimit;
+            sun.shadow.camera.bottom = -worldLimit;
+            scene.add(sun);
+
+            // Ground
+            const groundGeo = new THREE.PlaneGeometry(worldLimit * 2, worldLimit * 2);
+            const groundMat = new THREE.MeshStandardMaterial({ 
+              color: 0x3a3a3a,
+              roughness: 0.8
+            });
+            const ground = new THREE.Mesh(groundGeo, groundMat);
+            ground.rotation.x = -Math.PI / 2;
+            ground.receiveShadow = true;
+            scene.add(ground);
+
+            // Roads
+            const roadGeo = new THREE.PlaneGeometry(10, worldLimit * 2);
+            const roadMat = new THREE.MeshStandardMaterial({ color: 0x1a1a1a });
+            
+            for (let i = -2; i <= 2; i++) {
+              const road = new THREE.Mesh(roadGeo, roadMat);
+              road.rotation.x = -Math.PI / 2;
+              road.position.set(i * 50, 0.01, 0);
+              road.receiveShadow = true;
+              scene.add(road);
+              
+              const crossRoad = new THREE.Mesh(roadGeo.clone(), roadMat); // Use clone for safety
+              crossRoad.rotation.x = -Math.PI / 2;
+              crossRoad.rotation.z = Math.PI / 2;
+              crossRoad.position.set(0, 0.01, i * 50);
+              crossRoad.receiveShadow = true;
+              scene.add(crossRoad);
+            }
+
+            // Buildings
+            const buildings = [];
+            const buildingPositions = [
+              [-30, 0, -30], [30, 0, -30], [-30, 0, 30], [30, 0, 30],
+              [-70, 0, -30], [70, 0, -30], [-70, 0, 30], [70, 0, 30],
+              [-30, 0, -70], [30, 0, -70], [-30, 0, 70], [30, 0, 70],
+              [-100, 0, -100], [100, 0, -100], [-100, 0, 100], [100, 0, 100]
+            ];
+
+            buildingPositions.forEach(pos => {
+              const height = Math.random() * 30 + 15;
+              const width = Math.random() * 10 + 10;
+              const buildingGeo = new THREE.BoxGeometry(width, height, width);
+              const buildingMat = new THREE.MeshStandardMaterial({ 
+                color: Math.random() * 0x666666 + 0x333333 
+              });
+              const building = new THREE.Mesh(buildingGeo, buildingMat);
+              building.position.set(pos[0], height / 2, pos[2]);
+              building.castShadow = true;
+              building.receiveShadow = true;
+              scene.add(building);
+              buildings.push(building);
+            });
+
+            // Player character
+            const playerGroup = new THREE.Group();
+            
+            const bodyGeo = new THREE.CylinderGeometry(0.5, 0.5, 1.5, 8);
+            const bodyMat = new THREE.MeshStandardMaterial({ color: 0x0066cc });
+            const body = new THREE.Mesh(bodyGeo, bodyMat);
+            body.position.y = 1.5;
+            body.castShadow = true;
+            playerGroup.add(body);
+
+            const headGeo = new THREE.SphereGeometry(0.4, 16, 16);
+            const headMat = new THREE.MeshStandardMaterial({ color: 0xffdbac });
+            const head = new THREE.Mesh(headGeo, headMat);
+            head.position.y = 2.6;
+            head.castShadow = true;
+            playerGroup.add(head);
+
+            playerGroup.position.set(0, 0, 0);
+            scene.add(playerGroup);
+
+            // --- Player Physics ---
+            const playerVelocity = new THREE.Vector3(0, 0, 0);
+            let isJumping = false;
+            const gravity = -0.015;
+            const jumpStrength = 0.3;
+
+            // --- Game State ---
+            let playerState = 'onFoot'; // 'onFoot' or 'driving'
+            let currentVehicle = null; // The THREE.Group of the vehicle being driven
+
+            // --- Vehicle Physics ---
+            let vehicleSpeed = 0;
+            const maxSpeed = 0.5;
+            const acceleration = 0.01;
+            const braking = 0.02;
+            const friction = 0.98; // Multiplier, so 1.0 is no friction
+            const turnSpeed = 0.03;
+
+            // NPCs
+            const npcs = [];
+            for (let i = 0; i < 20; i++) { // More NPCs
+              const npcGroup = new THREE.Group();
+              const npcBody = new THREE.Mesh(bodyGeo, new THREE.MeshStandardMaterial({ 
+                color: Math.random() * 0xffffff 
+              }));
+              npcBody.position.y = 1.5;
+              npcBody.castShadow = true;
+              npcGroup.add(npcBody);
+              
+              const npcHead = new THREE.Mesh(headGeo, headMat);
+              npcHead.position.y = 2.6;
+              npcHead.castShadow = true;
+              npcGroup.add(npcHead);
+              
+              npcGroup.position.set(
+                (Math.random() - 0.5) * worldLimit,
+                0,
+                (Math.random() - 0.5) * worldLimit
+              );
+              scene.add(npcGroup);
+              npcs.push({
+                mesh: npcGroup,
+                velocity: new THREE.Vector3((Math.random() - 0.5) * 0.02, 0, (Math.random() - 0.5) * 0.02),
+                isHit: false,
+                respawnTimer: 0
+              });
+            }
+
+            // Vehicles
+            const vehicles = [];
+            for (let i = 0; i < 10; i++) { // More vehicles
+              const carGroup = new THREE.Group();
+              
+              const carBodyGeo = new THREE.BoxGeometry(2, 1, 4);
+              // --- [NEW] Make car 0 the police car
+              const isPolice = i === 0;
+              const carMat = new THREE.MeshStandardMaterial({ 
+                color: isPolice ? 0x0000ff : Math.random() * 0xffffff 
+              });
+              const carBody = new THREE.Mesh(carBodyGeo, carMat);
+              carBody.position.y = 0.7;
+              carBody.castShadow = true;
+              carGroup.add(carBody);
+
+              const carTopGeo = new THREE.BoxGeometry(1.8, 0.8, 2);
+              const carTop = new THREE.Mesh(carTopGeo, carMat);
+              carTop.position.set(0, 1.4, -0.5);
+              carTop.castShadow = true;
+              carGroup.add(carTop);
+
+              // Wheels
+              const wheelGeo = new THREE.CylinderGeometry(0.3, 0.3, 0.2, 16);
+              const wheelMat = new THREE.MeshStandardMaterial({ color: 0x222222 });
+              const wheelPositions = [
+                [-1, 0.3, 1.3], [1, 0.3, 1.3],
+                [-1, 0.3, -1.3], [1, 0.3, -1.3]
+              ];
+              wheelPositions.forEach(pos => {
+                const wheel = new THREE.Mesh(wheelGeo, wheelMat);
+                wheel.rotation.z = Math.PI / 2;
+                wheel.position.set(pos[0], pos[1], pos[2]);
+                wheel.castShadow = true;
+                carGroup.add(wheel);
+              });
+
+              carGroup.position.set(
+                (Math.random() - 0.5) * worldLimit,
+                0,
+                Math.floor(Math.random() * 5) * 50 - 100
+              );
+              carGroup.rotation.y = Math.random() > 0.5 ? 0 : Math.PI / 2;
+              scene.add(carGroup);
+              vehicles.push({
+                mesh: carGroup,
+                speed: 0.1 + Math.random() * 0.1,
+                direction: carGroup.rotation.y,
+                isPolice: isPolice // Add police flag
+              });
+            }
+
+            // Camera setup
+            camera.position.set(0, 5, 10);
+            camera.lookAt(playerGroup.position);
+
+            // --- [NEW] World Wrap Function ---
+            const worldWrap = (object) => {
+                if (object.position.x > worldLimit) object.position.x = -worldLimit;
+                if (object.position.x < -worldLimit) object.position.x = worldLimit;
+                if (object.position.z > worldLimit) object.position.z = -worldLimit;
+                if (object.position.z < -worldLimit) object.position.z = worldLimit;
+            };
+
+            // --- Controls ---
+            const keys = {};
+            const movement = { sprint: false };
+            
+            const handleKeyDown = (e) => {
+              const key = e.key.toLowerCase();
+              if (keys[key] && key !== ' ' && key !== 'e') return; 
+              
+              keys[key] = true;
+              if (key === 'shift') movement.sprint = true;
+              
+              if (key === ' ') triggerJump();
+              
+              if (key === 'e') {
+                if (playerState === 'driving') {
+                    triggerExitVehicle(); 
+                } else {
+                    triggerInteraction(); 
+                }
+              }
+            };
+            
+            const handleKeyUp = (e) => {
+              const key = e.key.toLowerCase();
+              keys[key] = false;
+              if (key === 'shift') movement.sprint = false;
+            };
+
+            window.addEventListener('keydown', handleKeyDown);
+            window.addEventListener('keyup', handleKeyUp);
+
+            // --- Game Actions ---
+            let lastActionTime = 0;
+            let lastHitTime = 0; // Cooldown for hits
+            
+            const triggerJump = () => {
+              if (playerState !== 'onFoot' || isJumping) return;
+              isJumping = true;
+              playerVelocity.y = jumpStrength;
+            };
+            
+            const triggerInteraction = () => {
+              if (playerState !== 'onFoot' || performance.now() - lastActionTime < 1000) return; 
+
+              let actionTaken = false;
+              // Check for NPC interaction
+              npcs.forEach(npc => {
+                if (actionTaken || npc.isHit) return; // Don't talk to hit npcs
+                const dist = playerGroup.position.distanceTo(npc.mesh.position);
+                if (dist < 3) {
+                  const actions = ['Talked to citizen', 'Helped someone', 'Got mission info'];
+                  const action = actions[Math.floor(Math.random() * actions.length)];
+                  setGameState(prev => ({
+                    ...prev,
+                    money: prev.money + 50,
+                    actions: [...prev.actions.slice(-4), action]
+                  }));
+                  lastActionTime = performance.now();
+                  actionTaken = true;
+                }
+              });
+
+              // Check for vehicle interaction
+              if (!actionTaken) {
+                vehicles.forEach(vehicle => {
+                  if (actionTaken) return;
+                  const dist = playerGroup.position.distanceTo(vehicle.mesh.position);
+                  if (dist < 4) {
+                    playerState = 'driving';
+                    currentVehicle = vehicle.mesh;
+                    vehicle.speed = 0; // Stop this car's AI
+                    playerGroup.visible = false; 
+                    vehicleSpeed = 0; 
+                    setGameState(prev => ({
+                      ...prev,
+                      wanted: Math.min(5, prev.wanted + (vehicle.isPolice ? 2 : 1)), // More wanted for police car
+                      actions: [...prev.actions.slice(-4), vehicle.isPolice ? 'Stole a POLICE car!' : 'Entered a vehicle!']
+                    }));
+                    lastActionTime = performance.now();
+                    actionTaken = true;
+                  }
+                });
+              }
+            };
+
+            const triggerExitVehicle = () => {
+              if (playerState !== 'driving' || !currentVehicle) return;
+
+              const vehicleObject = vehicles.find(v => v.mesh === currentVehicle);
+              if (vehicleObject) {
+                  vehicleObject.speed = 0; // Keep it parked
+              }
+              
+              playerState = 'onFoot';
+              playerGroup.visible = true;
+
+              const exitOffset = new THREE.Vector3(3, 0, 0); 
+              exitOffset.applyQuaternion(currentVehicle.quaternion);
+              playerGroup.position.copy(currentVehicle.position).add(exitOffset);
+              playerGroup.position.y = 0; 
+              
+              currentVehicle = null;
+              playerVelocity.set(0, 0, 0);
+              isJumping = false;
+            };
+            
+            // --- Mobile Joystick Handlers ---
+            const handleJoystickStart = (e) => {
+                if (joystickTouchId.current) return; 
+                const touch = e.changedTouches[0];
+                joystickTouchId.current = touch.identifier;
+                updateJoystick(touch);
+            };
+            
+            const handleJoystickMove = (e) => {
+                if (joystickTouchId.current === null) return;
+                let touch;
+                for (let i = 0; i < e.changedTouches.length; i++) {
+                    if (e.changedTouches[i].identifier === joystickTouchId.current) {
+                        touch = e.changedTouches[i];
+                        break;
+                    }
+                }
+                if (touch) {
+                    updateJoystick(touch);
+                }
+            };
+            
+            const handleJoystickEnd = (e) => {
+                if (joystickTouchId.current === null) return;
+                let touchEnded = false;
+                for (let i = 0; i < e.changedTouches.length; i++) {
+                    if (e.changedTouches[i].identifier === joystickTouchId.current) {
+                        touchEnded = true;
+                        break;
+                    }
+                }
+                if (touchEnded) {
+                    joystickTouchId.current = null;
+                    setJoystick({ x: 0, y: 0 });
+                }
+            };
+            
+            const updateJoystick = (touch) => {
+                if (!joystickBaseRef.current) return;
+                const rect = joystickBaseRef.current.getBoundingClientRect();
+                const centerX = rect.left + rect.width / 2;
+                const centerY = rect.top + rect.height / 2;
+                
+                let x = (touch.clientX - centerX);
+                let y = (touch.clientY - centerY);
+                
+                const mag = Math.sqrt(x*x + y*y);
+                const maxRadius = rect.width / 2 - 15; 
+                
+                if (mag > maxRadius) {
+                    x = (x / mag) * maxRadius;
+                    y = (y / mag) * maxRadius;
+                }
+
+                setJoystick({ x: x / maxRadius, y: y / maxRadius });
+            };
+            
+            const joystickTouchHandler = (e) => {
+                if (!joystickBaseRef.current) return;
+                const rect = joystickBaseRef.current.getBoundingClientRect();
+                const touch = e.changedTouches[0];
+                if (touch.clientX >= rect.left && touch.clientX <= rect.right &&
+                    touch.clientY >= rect.top && touch.clientY <= rect.bottom) {
+                    handleJoystickStart(e);
+                }
+            };
+            
+            document.addEventListener('touchstart', joystickTouchHandler);
+            document.addEventListener('touchmove', handleJoystickMove);
+            document.addEventListener('touchend', handleJoystickEnd);
+            document.addEventListener('touchcancel', handleJoystickEnd);
+
+
+            // --- Game loop ---
+            const clock = new THREE.Clock();
+            const animate = () => {
+              requestAnimationFrame(animate);
+              const delta = clock.getDelta(); // Use delta for smoother physics if needed (not fully implemented)
+              const currentTime = performance.now();
+
+              if (playerState === 'onFoot') {
+                // --- On Foot Logic ---
+                let speed = movement.sprint ? 0.15 : 0.08;
+                let zInput = 0; 
+                let rotateInput = 0;
+                const rotationSpeed = 0.04;
+
+                if (keys['w'] || keys['arrowup']) zInput = -1; 
+                if (keys['s'] || keys['arrowdown']) zInput = 1; 
+                if (keys['a'] || keys['arrowleft']) rotateInput = 1;  
+                if (keys['d'] || keys['arrowright']) rotateInput = -1; 
+
+                if (Math.abs(joystick.x) > 0.1 || Math.abs(joystick.y) > 0.1) {
+                    zInput = joystick.y; 
+                    rotateInput = -joystick.x; 
+                }
+
+                playerGroup.rotation.y += rotateInput * rotationSpeed;
+                const moveVector = new THREE.Vector3(0, 0, zInput * speed); 
+                moveVector.applyQuaternion(playerGroup.quaternion);
+                playerGroup.position.add(moveVector);
+                  
+                // [REMOVED] Boundary check
+                
+                playerVelocity.y += gravity;
+                playerGroup.position.y += playerVelocity.y;
+                
+                if (playerGroup.position.y <= 0) {
+                    playerGroup.position.y = 0;
+                    playerVelocity.y = 0;
+                    isJumping = false;
+                }
+                
+                worldWrap(playerGroup); // [FIX] Pass the object, not its position
+
+              } else if (playerState === 'driving' && currentVehicle) {
+                // --- Driving Logic ---
+                let zInput = 0; 
+                let rotateInput = 0; 
+
+                if (keys['w'] || keys['arrowup']) zInput = -1; 
+                if (keys['s'] || keys['arrowdown']) zInput = 1; 
+                if (keys['a'] || keys['arrowleft']) rotateInput = 1;  
+                if (keys['d'] || keys['arrowright']) rotateInput = -1; 
+
+                if (Math.abs(joystick.x) > 0.1 || Math.abs(joystick.y) > 0.1) {
+                    zInput = joystick.y; 
+                    rotateInput = -joystick.x;
+                }
+
+                if (zInput < -0.1) { 
+                    vehicleSpeed = Math.min(maxSpeed, vehicleSpeed - zInput * acceleration);
+                } else if (zInput > 0.1) { 
+                    vehicleSpeed = Math.max(-maxSpeed / 2, vehicleSpeed - zInput * braking);
+                } else {
+                    vehicleSpeed *= friction; 
+                }
+                
+                if (Math.abs(vehicleSpeed) < 0.005) vehicleSpeed = 0;
+
+                if (Math.abs(vehicleSpeed) > 0.01) {
+                   currentVehicle.rotation.y += rotateInput * turnSpeed * (vehicleSpeed > 0 ? 1 : -1);
+                }
+                
+                const moveVector = new THREE.Vector3(0, 0, -vehicleSpeed); 
+                moveVector.applyQuaternion(currentVehicle.quaternion);
+                currentVehicle.position.add(moveVector);
+
+                playerGroup.position.copy(currentVehicle.position);
+                worldWrap(currentVehicle); // [FIX] Pass the object, not its position
+
+                // --- [NEW] Collision Logic ---
+                // 1. Hit NPCs
+                npcs.forEach(npc => {
+                  if (npc.isHit) return;
+                  const dist = currentVehicle.position.distanceTo(npc.mesh.position);
+                  if (dist < 3) { // Car radius ~2, npc radius ~1
+                      npc.isHit = true;
+                      npc.mesh.visible = false;
+                      // Cooldown for multiple hits
+                      if (currentTime - lastHitTime > 500) { 
+                        setGameState(prev => ({
+                            ...prev,
+                            wanted: Math.min(5, prev.wanted + 1),
+                            actions: [...prev.actions.slice(-4), 'Hit a pedestrian!']
+                        }));
+                        lastHitTime = currentTime;
+                      }
+                  }
+                });
+                
+                // 2. Hit other cars
+                vehicles.forEach(vehicle => {
+                    if (vehicle.mesh === currentVehicle) return;
+                    const dist = currentVehicle.position.distanceTo(vehicle.mesh.position);
+                    if (dist < 4) { // Car radius ~2, car radius ~2
+                        const oldSpeed = vehicleSpeed;
+                        vehicleSpeed = -oldSpeed * 0.5; // Bounce player back
+                        
+                        vehicle.speed = oldSpeed * 0.5; // Shunt AI car
+                        vehicle.direction = currentVehicle.rotation.y + (Math.random() - 0.5); // Shunt in player's general direction
+                    }
+                });
+              }
+
+              // --- Camera logic ---
+              const activeTarget = playerState === 'driving' ? currentVehicle : playerGroup;
+              
+              if (activeTarget) {
+                const cameraOffset = new THREE.Vector3(0, 5, 10);
+                if (playerState === 'driving') {
+                    cameraOffset.set(0, 7, 14);
+                }
+                const cameraTargetPos = new THREE.Vector3();
+                cameraOffset.applyAxisAngle(new THREE.Vector3(0, 1, 0), activeTarget.rotation.y);
+                cameraTargetPos.copy(activeTarget.position).add(cameraOffset);
+                
+                camera.position.lerp(cameraTargetPos, 0.1);
+                camera.lookAt(activeTarget.position.clone().add(new THREE.Vector3(0, 1, 0)));
+              }
+
+              // NPC movement
+              npcs.forEach(npc => {
+                if (npc.isHit) {
+                    // Respawn logic
+                    npc.respawnTimer += delta;
+                    if (npc.respawnTimer > 8) { // Respawn after 8 seconds
+                        npc.isHit = false;
+                        npc.mesh.visible = true;
+                        npc.respawnTimer = 0;
+                        npc.mesh.position.set(
+                            (Math.random() - 0.5) * worldLimit, 0, (Math.random() - 0.5) * worldLimit
+                        );
+                    }
+                    return; // Don't move if hit
+                }
+                npc.mesh.position.add(npc.velocity);
+                npc.mesh.rotation.y = Math.atan2(npc.velocity.x, npc.velocity.z);
+                worldWrap(npc.mesh); // [FIX] Pass the object, not its position
+              });
+
+              // Vehicle movement
+              vehicles.forEach(vehicle => {
+                if (vehicle.mesh === currentVehicle) return;
+
+                let direction;
+                // --- [FIXED] Read wanted level from ref ---
+                let currentWanted = gameStateRef.current.wanted;
+
+                // [REMOVED] Old setGameState hack
+                // setGameState(prev => { 
+                //     currentWanted = prev.wanted; // Get current wanted level
+                //     return prev; 
+                // });
+
+                // --- [NEW] Police AI ---
+                if (vehicle.isPolice && currentWanted > 0) {
+                    const target = playerState === 'driving' ? currentVehicle : playerGroup;
+                    const police = vehicle.mesh;
+                    
+                    // 1. Turn to face target
+                    const targetAngle = Math.atan2(target.position.x - police.position.x, target.position.z - police.position.z);
+                    const targetQuaternion = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), targetAngle);
+                    police.quaternion.slerp(targetQuaternion, 0.05); // Smooth turn
+                    
+                    // 2. Move forward
+                    direction = new THREE.Vector3(0, 0, 1).applyQuaternion(police.quaternion).multiplyScalar(0.15); // Chase speed
+                
+                } else if (vehicle.speed > 0) {
+                    // Normal AI
+                    direction = new THREE.Vector3(
+                      Math.sin(vehicle.direction),
+                      0,
+                      Math.cos(vehicle.direction)
+                    ).multiplyScalar(vehicle.speed);
+                } else {
+                    direction = new THREE.Vector3(0, 0, 0); // Parked
+                }
+                
+                vehicle.mesh.position.add(direction);
+                worldWrap(vehicle.mesh); // [FIX] Pass the object, not its position
+                
+                // [REMOVED] Old reset logic
+              });
+
+              renderer.render(scene, camera);
+            };
+
+            animate();
+
+            // Handle window resize
+            const handleResize = () => {
+              camera.aspect = window.innerWidth / window.innerHeight;
+              camera.updateProjectionMatrix();
+              renderer.setSize(window.innerWidth, window.innerHeight);
+            };
+
+            window.addEventListener('resize', handleResize);
+
+            // --- Cleanup function ---
+            return () => {
+              window.removeEventListener('keydown', handleKeyDown);
+              window.removeEventListener('keyup', handleKeyUp);
+              window.removeEventListener('resize', handleResize);
+              
+              document.removeEventListener('touchstart', joystickTouchHandler);
+              document.removeEventListener('touchmove', handleJoystickMove);
+              document.removeEventListener('touchend', handleJoystickEnd);
+              document.removeEventListener('touchcancel', handleJoystickEnd);
+              
+              if (currentMount) {
+                  currentMount.innerHTML = ''; 
+              }
+              
+              renderer.dispose();
+              scene.traverse(object => {
+                  if (object.geometry) object.geometry.dispose();
+                  if (object.material) {
+                      if (Array.isArray(object.material)) {
+                          object.material.forEach(material => material.dispose());
+                      } else {
+                          object.material.dispose();
+                      }
+                  }
+              });
+            };
+          }, []); // [FIX] Re-run useEffect only on mount, not on wanted level change
+          
+          
+          // --- Mobile Button Handlers (must be outside useEffect) ---
+          const handleMobileJump = (e) => {
+              e.preventDefault();
+              window.dispatchEvent(new KeyboardEvent('keydown', {'key': ' '}));
+              setTimeout(() => {
+                window.dispatchEvent(new KeyboardEvent('keyup', {'key': ' '}));
+              }, 100);
+          };
+          
+          const handleMobileInteract = (e) => {
+              e.preventDefault();
+              window.dispatchEvent(new KeyboardEvent('keydown', {'key': 'e'}));
+              setTimeout(() => {
+                window.dispatchEvent(new KeyboardEvent('keyup', {'key': 'e'}));
+              }, 100);
+          };
+
+          return (
+            <div style={{ width: '100vw', height: '100vh', overflow: 'hidden', position: 'relative' }}>
+              <div ref={mountRef} />
+              
+              {/* HUD */}
+              <div style={{
+                position: 'absolute',
+                top: 20,
+                left: 20,
+                background: 'rgba(0,0,0,0.7)',
+                color: 'white',
+                padding: '15px',
+                borderRadius: '10px',
+                fontFamily: 'monospace',
+                fontSize: '14px',
+                backdropFilter: 'blur(5px)',
+                WebkitBackdropFilter: 'blur(5px)',
+                minWidth: '220px',
+                zIndex: 10
+              }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '5px' }}>
+                  <span>❤️ HP:</span>
+                  <div style={{ width: '100px', height: '10px', background: '#333', borderRadius: '5px', overflow: 'hidden' }}>
+                    <div style={{ width: `${gameState.health}%`, height: '100%', background: '#0f0', transition: 'width 0.3s' }} />
+                  </div>
+                  <span>{gameState.health}%</span>
+                </div>
+                <div>💰 Money: ${gameState.money}</div>
+                <div>⭐ Wanted: {'★'.repeat(gameState.wanted) + '☆'.repeat(5 - gameState.wanted)}</div>
+                <div style={{ marginTop: '5px', fontSize: '12px', opacity: 0.8 }}>
+                  📍 {gameState.mission}
+                </div>
+              </div>
+
+              {/* Action Log */}
+              <div style={{
+                position: 'absolute',
+                top: 20,
+                right: 20,
+                background: 'rgba(0,0,0,0.7)',
+                color: 'white',
+                padding: '10px',
+                borderRadius: '10px',
+                fontFamily: 'monospace',
+                fontSize: '12px',
+                maxWidth: '200px',
+                backdropFilter: 'blur(5px)',
+                WebkitBackdropFilter: 'blur(5px)',
+                zIndex: 10
+              }}>
+                <div style={{ fontWeight: 'bold', marginBottom: '5px' }}>RECENT ACTIONS</div>
+                {gameState.actions.map((action, i) => (
+                  <div key={i} style={{ opacity: 0.7, marginBottom: '3px' }}>• {action}</div>
+                ))}
+              </div>
+
+              {/* Controls */}
+              {showControls && (
+                <div style={{
+                  position: 'absolute',
+                  bottom: isMobile ? '160px' : '20px', 
+                  left: 20,
+                  background: 'rgba(0,0,0,0.7)',
+                  color: 'white',
+                  padding: '15px',
+                  borderRadius: '10px',
+                  fontFamily: 'monospace',
+                  fontSize: '12px',
+                  backdropFilter: 'blur(5px)',
+                  WebkitBackdropFilter: 'blur(5px)',
+                  zIndex: 10
+                }}>
+                  <div style={{ fontWeight: 'bold', marginBottom: '8px' }}>🎮 CONTROLS</div>
+                  {isMobile ? (
+                    <>
+                      <div>🕹️ Left Stick - Move/Turn</div>
+                      <div>🔼 Button - Jump (On Foot)</div>
+                      <div>E Button - Interact / Enter/Exit Car</div>
+                    </>
+                  ) : (
+                    <>
+                      <div>⌨️ WASD / Arrow Keys - Move/Turn</div>
+                      <div>⇧ Shift - Sprint (On Foot)</div>
+                      <div>[Space] - Jump (On Foot)</div>
+                      <div>E - Interact / Enter/Exit Car</div>
+                    </>
+                  )}
+                  <button 
+                    onClick={() => setShowControls(false)}
+                    style={{
+                      marginTop: '10px',
+                      background: '#666',
+                      border: 'none',
+                      color: 'white',
+                      padding: '5px 10px',
+                      borderRadius: '5px',
+                      cursor: 'pointer',
+                      fontSize: '11px'
+                    }}
+                  >
+                    Hide Controls
+                  </button>
+                </div>
+              )}
+
+              {!showControls && (
+                <button 
+                  onClick={() => setShowControls(true)}
+                  style={{
+                    position: 'absolute',
+                    bottom: isMobile ? '160px' : '20px',
+                    left: 20,
+                    background: 'rgba(0,0,0,0.7)',
+                    border: 'none',
+                    color: 'white',
+                    padding: '10px',
+                    borderRadius: '50%',
+                    cursor: 'pointer',
+                    fontSize: '16px',
+                    width: '40px',
+                    height: '40px',
+                    lineHeight: '20px',
+                    textAlign: 'center',
+                    backdropFilter: 'blur(5px)',
+                    WebkitBackdropFilter: 'blur(5px)',
+                    zIndex: 20
+                  }}
+                >
+                  ❓
+                </button>
+              )}
+
+              {/* Mobile controls */}
+              {isMobile && (
+                <>
+                  {/* Joystick */}
+                  <div 
+                    ref={joystickBaseRef}
+                    style={{
+                        position: 'absolute',
+                        bottom: '30px',
+                        left: '30px',
+                        width: '120px',
+                        height: '120px',
+                        background: 'rgba(255,255,255,0.1)',
+                        borderRadius: '50%',
+                        border: '3px solid rgba(255,255,255,0.3)',
+                        zIndex: 20,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center'
+                    }}
+                  >
+                    <div style={{
+                        width: '50px',
+                        height: '50px',
+                        background: 'rgba(255,255,255,0.4)',
+                        borderRadius: '50%',
+                        transition: 'transform 0.05s',
+                        transform: `translate(${joystick.x * (60-25)}px, ${joystick.y * (60-25)}px)`
+                    }} />
+                  </div>
+                  
+                  {/* Action Buttons */}
+                  <div style={{
+                      position: 'absolute',
+                      bottom: '40px',
+                      right: '30px',
+                      zIndex: 20,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '20px'
+                  }}>
+                    <button 
+                        onTouchStart={handleMobileInteract}
+                        style={{
+                            width: '60px',
+                            height: '60px',
+                            background: 'rgba(255,255,255,0.3)',
+                            border: '2px solid rgba(255,255,255,0.5)',
+                            borderRadius: '50%',
+                            color: 'white',
+                            fontSize: '18px',
+                            fontWeight: 'bold'
+                        }}
+                    >
+                        E
+                    </button>
+                     <button 
+                        onTouchStart={handleMobileJump}
+                        style={{
+                            width: '60px',
+                            height: '60px',
+                            background: 'rgba(255,255,255,0.3)',
+                            border: '2px solid rgba(255,255,255,0.5)',
+                            borderRadius: '50%',
+                            color: 'white',
+                            fontSize: '18px',
+                            fontWeight: 'bold'
+                        }}
+                    >
+                        🔼
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          );
+        };
+
+        ReactDOM.render(<OpenWorldGame />, document.getElementById('root'));
+
+    </script>
+</body>
+</html>
+<!-- 
+===============================================
+  Project Name : portfolio-3d
+  File         : index.html
+  Author       : Ashwin A
+  Description  : an interactive 3D portfolio website
+  Created On   : 2025-11-01
+  github       : Ashwin-a21/portfolio-3d
+  License      : MIT License
+  © 2025 Ashwin A. All Rights Reserved.
+  ---------------------------------------------------------
+  This project was created and developed by Ashwin A.
+  Redistribution or modification of this code is not allowed.
+  Contact me for permissions or inquiries.
+
+===============================================
+-->
